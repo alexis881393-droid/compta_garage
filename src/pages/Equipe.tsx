@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { supabase } from '../lib/supabase'
+import { confirmer } from '../lib/confirmer'
 import { useAuth } from '../auth/AuthProvider'
 import type { Message } from '../lib/types'
 
@@ -111,7 +112,13 @@ export default function Equipe() {
       ? `Supprimer ${nom} ? Son compte est supprimé et il ne pourra plus se connecter. ` +
         'Ses ventes passées restent dans la compta. Cette action est définitive.'
       : `Supprimer l'invitation de ${nom} ? Son code ne marchera plus.`
-    if (!window.confirm(question)) return
+    const ok = await confirmer({
+      titre: f.profil_id ? 'Supprimer l’employé' : 'Supprimer l’invitation',
+      texte: question,
+      valider: 'Supprimer',
+      danger: true,
+    })
+    if (!ok) return
     setBusy(f.id)
     const { error } = await supabase.rpc('supprimer_employe', { p_fiche: f.id })
     setBusy(null)

@@ -1262,3 +1262,24 @@ table.acces td:first-child {
     grid-column: 1 / -1;
   }
 }
+
+/* Fenêtre de confirmation (lib/confirmer.ts) */
+dialog.confirmation {
+  margin: auto;
+  width: min(440px, calc(100vw - 32px));
+  padding: 24px;
+  color: var(--texte);
+  background: var(--verre);
+  border: 1px solid var(--bronze);
+  border-radius: var(--r-panneau);
+  box-shadow: var(--verre-reflet), var(--ombre);
+}
+
+dialog.confirmation::backdrop {
+  background: rgba(3, 7, 24, 0.75);
+}
+
+dialog.confirmation form {
+  display: grid;
+  gap: 16px;
+}

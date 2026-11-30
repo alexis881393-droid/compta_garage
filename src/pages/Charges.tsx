@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { supabase } from '../lib/supabase'
+import { confirmer } from '../lib/confirmer'
 import { dateHeure, dollars, nomAffiche } from '../lib/format'
 import type { Message } from '../lib/types'
 
@@ -60,7 +61,13 @@ export default function Charges() {
 
   const retirer = async (c: Charge) => {
     if (!supabase) return
-    if (!window.confirm(`Retirer la charge « ${c.libelle} » (${dollars(c.montant)}) ?`)) return
+    const ok = await confirmer({
+      titre: 'Retirer la charge',
+      texte: `Retirer la charge « ${c.libelle} » (${dollars(c.montant)}) ?`,
+      valider: 'Retirer',
+      danger: true,
+    })
+    if (!ok) return
     const { error } = await supabase.from('charges').delete().eq('id', c.id)
     if (error) setMessage({ ok: false, texte: error.message })
     charger()

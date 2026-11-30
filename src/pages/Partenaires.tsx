@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { supabase } from '../lib/supabase'
+import { confirmer } from '../lib/confirmer'
 import { dateHeure, dollars, nomAffiche } from '../lib/format'
 import { useAuth } from '../auth/AuthProvider'
 import type { Message, Partenaire } from '../lib/types'
@@ -110,7 +111,12 @@ export default function Partenaires() {
 
   const marquerFacture = async (p: Partenaire, total: number) => {
     if (!supabase) return
-    if (!window.confirm(`Marquer ${dollars(total)} comme facturés à ${p.nom} ?`)) return
+    const ok = await confirmer({
+      titre: 'Facture partenaire',
+      texte: `Marquer ${dollars(total)} comme facturés à ${p.nom} ?`,
+      valider: 'Marquer comme facturé',
+    })
+    if (!ok) return
     const { error } = await supabase.rpc('marquer_facture', { p_partenaire: p.id })
     setMessage(
       error

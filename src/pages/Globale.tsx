@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { supabase } from '../lib/supabase'
+import { confirmer } from '../lib/confirmer'
 import { date, dateHeure, dollars, nomAffiche } from '../lib/format'
 import { useAuth } from '../auth/AuthProvider'
 import ResumeSemaine, { CascadeCompta } from '../components/ResumeSemaine'
@@ -195,10 +196,13 @@ export default function Globale() {
 
   const cloturer = async () => {
     if (!supabase) return
-    const ok = window.confirm(
-      'Clôturer la semaine ? Les résultats sont archivés et la compta repart de zéro. ' +
-        'Cette action est définitive.',
-    )
+    const ok = await confirmer({
+      titre: 'Clôturer la semaine',
+      texte:
+        'Les résultats sont archivés et la compta repart de zéro. Cette action est définitive.',
+      valider: 'Clôturer',
+      danger: true,
+    })
     if (!ok) return
     setBusy(true)
     const { error } = await supabase.rpc('cloturer_semaine')

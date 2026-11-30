@@ -11,7 +11,6 @@ type LigneFacture = {
   partenaire_id: number
   libelle: string
   quantite: number
-  prix_usine: number
   benefice: number
   employe: { nom: string | null; nom_complet: string | null } | null
   employe_nom: string | null
@@ -35,9 +34,11 @@ export default function Partenaires() {
       supabase
         .from('ventes')
         .select(
-          'id, created_at, ticket_id, partenaire_id, libelle, quantite, prix_usine, benefice, employe_nom, employe:profils(nom, nom_complet)',
+          'id, created_at, ticket_id, partenaire_id, libelle, quantite, benefice, employe_nom, employe:profils(nom, nom_complet)',
         )
         .not('partenaire_id', 'is', null)
+        // Les customs sont payés directement par le client : jamais sur la facture.
+        .neq('type', 'custom')
         .is('facture_le', null)
         .order('created_at'),
     ])
@@ -122,7 +123,7 @@ export default function Partenaires() {
   const factures = partenaires
     .map((p) => {
       const ls = lignes.filter((l) => l.partenaire_id === p.id)
-      return { p, ls, total: ls.reduce((s, l) => s + l.prix_usine + l.benefice, 0) }
+      return { p, ls, total: ls.reduce((s, l) => s + l.benefice, 0) }
     })
     .filter((f) => f.ls.length > 0)
 
@@ -149,9 +150,7 @@ export default function Partenaires() {
                       <th>Ticket</th>
                       <th>Employé</th>
                       <th>Prestation</th>
-                      <th className="num">Prix d'usine</th>
-                      <th className="num">Garage (remisé)</th>
-                      <th className="num">Total</th>
+                      <th className="num">Montant (remisé)</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -164,9 +163,7 @@ export default function Partenaires() {
                           {l.libelle}
                           {l.quantite > 1 && ` × ${l.quantite}`}
                         </td>
-                        <td className="num">{l.prix_usine ? dollars(l.prix_usine) : '—'}</td>
                         <td className="num">{dollars(l.benefice)}</td>
-                        <td className="num">{dollars(l.prix_usine + l.benefice)}</td>
                       </tr>
                     ))}
                   </tbody>

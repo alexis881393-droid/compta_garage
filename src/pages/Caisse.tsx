@@ -69,6 +69,13 @@ export default function Caisse() {
   const totalBenefice = lignes.reduce((s, l) => s + benefice(l), 0)
   const totalUsine = lignes.reduce((s, l) => s + (l.type === 'custom' ? l.prixUsine : 0), 0)
 
+  // Avec un partenaire, seuls les articles à prix fixe vont sur sa facture :
+  // les customs sont payés directement par le client, remise comprise.
+  const surFacture = partenaire
+    ? lignes.reduce((s, l) => s + (l.type === 'reparation' ? benefice(l) : 0), 0)
+    : 0
+  const auClient = totalBenefice - surFacture
+
   const ajouterReparation = (t: Tarif) => {
     setMessage(null)
     setLignes((ls) => {
@@ -114,9 +121,11 @@ export default function Caisse() {
     }
     setMessage({
       ok: true,
-      texte: partenaire
-        ? `Ticket n° ${data} enregistré sur la facture de ${partenaire.nom}.`
-        : `Ticket n° ${data} enregistré : ${dollars(totalBenefice)} de bénéfice.`,
+      texte:
+        partenaire && surFacture > 0
+          ? `Ticket n° ${data} enregistré : ${dollars(surFacture)} sur la facture de ${partenaire.nom}` +
+            (auClient > 0 ? `, ${dollars(auClient)} à facturer au client.` : '.')
+          : `Ticket n° ${data} enregistré : ${dollars(totalBenefice)} de bénéfice.`,
     })
     setLignes([])
     setPartenaireId('')
@@ -187,29 +196,25 @@ export default function Caisse() {
             </select>
           </label>
 
-          {partenaire ? (
+          {surFacture > 0 && partenaire && (
+            <dl className="resume">
+              <dt>
+                Sur la facture de {partenaire.nom} (remise {remise} %)
+              </dt>
+              <dd>{dollars(surFacture)}</dd>
+            </dl>
+          )}
+
+          {(surFacture === 0 || auClient > 0) && (
             <>
               <dl className="resume">
-                <dt>
-                  Sur la facture de {partenaire.nom} (remise {remise} %)
-                </dt>
-                <dd>{dollars(totalBenefice + totalUsine)}</dd>
-              </dl>
-              <p className="aide">
-                Le client ne paie rien sur place.
-                {totalUsine > 0 && ` Dont ${dollars(totalUsine)} de prix d'usine, sans remise.`}
-              </p>
-            </>
-          ) : (
-            <>
-              <dl className="resume">
-                <dt>À facturer au client</dt>
-                <dd>{dollars(totalBenefice)}</dd>
+                <dt>À facturer au client{partenaire && ` (remise ${remise} %)`}</dt>
+                <dd>{dollars(auClient)}</dd>
               </dl>
               {totalUsine > 0 && (
                 <p className="aide">
                   Coût total pour le client, prix d'usine compris :{' '}
-                  {dollars(totalBenefice + totalUsine)}
+                  {dollars(auClient + totalUsine)}
                 </p>
               )}
             </>

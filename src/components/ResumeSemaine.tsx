@@ -1,7 +1,7 @@
 import { dollars, entier } from '../lib/format'
 import type { Resume } from '../lib/types'
 
-/** Calcul en cascade : bénéfice, charges, impôt, primes, reste au garage. */
+/** Calcul en cascade : bénéfice, charges, primes, reste au garage. */
 export function CascadeCompta({ resume: r }: { resume: Resume }) {
   return (
     <section className="panneau">
@@ -23,11 +23,14 @@ export function CascadeCompta({ resume: r }: { resume: Resume }) {
         <dd>{dollars(r.charges_saisies)}</dd>
         <dt>− Salaires</dt>
         <dd>{dollars(r.salaires)}</dd>
-        <dt className="fort">Bénéfice imposable</dt>
-        <dd className="fort">{dollars(r.imposable)}</dd>
-        <dt>− Impôt</dt>
-        <dd>{dollars(r.impot)}</dd>
-        <dt className="fort">Reste après impôt</dt>
+        {/* Semaines archivées avant la suppression de l'impôt : on le montre pour que le total tombe juste. */}
+        {(r.impot ?? 0) > 0 && (
+          <>
+            <dt>− Impôt</dt>
+            <dd>{dollars(r.impot ?? 0)}</dd>
+          </>
+        )}
+        <dt className="fort">Bénéfice net</dt>
         <dd className="fort">{dollars(r.reste)}</dd>
         <dt>− Primes</dt>
         <dd>{dollars(r.primes)}</dd>

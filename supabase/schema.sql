@@ -454,22 +454,8 @@ as $$
   select b.salaire_min::bigint from public.bareme_score(p_score) b;
 $$;
 
--- Impôt progressif par tranches sur le bénéfice imposable.
-create or replace function public.impot(p_base numeric)
-returns numeric
-language sql
-immutable
-set search_path = ''
-as $$
-  select case when coalesce(p_base, 0) <= 0 then 0 else round(
-      least(p_base, 15000) * 0.05
-    + greatest(least(p_base, 50000)  - 15000,  0) * 0.10
-    + greatest(least(p_base, 100000) - 50000,  0) * 0.20
-    + greatest(least(p_base, 300000) - 100000, 0) * 0.30
-    + greatest(least(p_base, 500000) - 300000, 0) * 0.40
-    + greatest(p_base - 500000, 0) * 0.50
-  ) end;
-$$;
+-- Ancien système d'impôt, supprimé.
+drop function if exists public.impot(numeric);
 
 -- ===========================================================================
 -- 5. Fonctions métier
@@ -577,17 +563,15 @@ $$;
 
 -- Calcul complet d'une semaine. Fonction interne : appelée par resume_semaine
 -- et cloturer_semaine, jamais directement par le site.
---   bénéfice − (charges saisies + salaires) = bénéfice imposable
---   bénéfice imposable − impôt = reste
+--   bénéfice − (charges saisies + salaires) = reste (aucun impôt)
 --   salaire d'un employé = le minimum de son barème, toujours
---   reste après primes = reste après impôt − primes
+--   reste après primes = reste − primes
 --   holding = holding_pct % du reste après primes (0 si ce reste n'est pas positif)
 --   reste au garage = reste après primes − holding
 --   prime d'un employé = le % de son barème appliqué au bénéfice que LUI
---   génère une fois rentable : (son bénéfice − son salaire minimum), moins
---   l'impôt au taux effectif du garage (impôt ÷ bénéfice imposable).
+--   génère une fois rentable : (son bénéfice − son salaire minimum).
 --   Pas de prime s'il n'a pas rapporté plus que son salaire minimum.
---   Garde-fou : le total des primes ne dépasse jamais le reste après impôt
+--   Garde-fou : le total des primes ne dépasse jamais le reste
 --   du garage (réduction proportionnelle), et vaut 0 si ce reste est négatif.
 create or replace function public.calcul_semaine(p_semaine bigint)
 returns jsonb
@@ -607,11 +591,8 @@ declare
   v_usine numeric;
   v_charges_saisies numeric;
   v_salaires numeric;
-  v_imposable numeric;
-  v_impot numeric;
   v_reste numeric;
   v_primes numeric;
-  v_taux numeric;
   v_holding_pct numeric;
   v_apres_primes numeric;
   v_holding numeric;
@@ -657,18 +638,13 @@ begin
   select coalesce(sum((x ->> 'salaire')::numeric), 0) into v_salaires
   from jsonb_array_elements(v_emp) x;
 
-  v_imposable := v_benef - v_charges_saisies - v_salaires;
-  v_impot := public.impot(v_imposable);
-  v_reste := v_imposable - v_impot;
-
-  -- Taux d'impôt effectif du garage, appliqué au bénéfice net de chaque employé.
-  v_taux := case when v_imposable > 0 then v_impot / v_imposable else 0 end;
+  v_reste := v_benef - v_charges_saisies - v_salaires;
 
   select coalesce(jsonb_agg(x || jsonb_build_object('prime',
            case when v_reste > 0
                      and (x ->> 'benefice')::numeric > (x ->> 'salaire_min')::numeric
                 then round(((x ->> 'benefice')::numeric - (x ->> 'salaire_min')::numeric)
-                           * (1 - v_taux) * (x ->> 'prime_pct')::numeric / 100)
+                           * (x ->> 'prime_pct')::numeric / 100)
                 else 0 end)
            order by (x ->> 'benefice')::numeric desc, x ->> 'nom'), '[]'::jsonb)
     into v_emp
@@ -701,7 +677,7 @@ begin
     'benefice_customs', v_custom,
     'prix_usine', v_usine,
     'charges_saisies', v_charges_saisies, 'salaires', v_salaires,
-    'imposable', v_imposable, 'impot', v_impot, 'reste', v_reste,
+    'reste', v_reste,
     'primes', v_primes, 'apres_primes', v_apres_primes,
     'holding_pct', v_holding_pct, 'holding', v_holding,
     'solde', v_apres_primes - v_holding,

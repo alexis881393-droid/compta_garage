@@ -64,6 +64,16 @@ function ArchiveSemaine({ archive: a }: { archive: Archive }) {
     setCharges((c.data as unknown as ChargeArchive[] | null) ?? [])
   }
 
+  // Total facturé à chaque partenaire sur la semaine. Les customs n'y entrent pas :
+  // le client les paie directement.
+  const parPartenaire = new Map<string, { lignes: number; total: number }>()
+  for (const v of ventes ?? []) {
+    if (!v.partenaire || v.type === 'custom') continue
+    const f = parPartenaire.get(v.partenaire.nom) ?? { lignes: 0, total: 0 }
+    parPartenaire.set(v.partenaire.nom, { lignes: f.lignes + 1, total: f.total + v.benefice })
+  }
+  const factures = [...parPartenaire].sort(([x], [y]) => x.localeCompare(y, 'fr'))
+
   return (
     <details onToggle={(e) => ouvrir(e.currentTarget.open)}>
       <summary>
@@ -74,6 +84,44 @@ function ArchiveSemaine({ archive: a }: { archive: Archive }) {
       <div className="pile">
         {erreur && <p className="notice erreur">Chargement du détail impossible : {erreur}</p>}
         {a.resume && <ResumeSemaine resume={a.resume} sansCharges />}
+
+        <section className="panneau">
+          <h2>Factures partenaires</h2>
+          {!ventes ? (
+            <p className="aide">Chargement…</p>
+          ) : factures.length === 0 ? (
+            <p className="aide">Aucune facture partenaire.</p>
+          ) : (
+            <div className="table-scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Partenaire</th>
+                    <th className="num">Lignes</th>
+                    <th className="num">Montant (remisé)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {factures.map(([nom, f]) => (
+                    <tr key={nom}>
+                      <td>{nom}</td>
+                      <td className="num">{f.lignes}</td>
+                      <td className="num">{dollars(f.total)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+                <tfoot>
+                  <tr>
+                    <td colSpan={2}>Total</td>
+                    <td className="num">
+                      {dollars(factures.reduce((t, [, f]) => t + f.total, 0))}
+                    </td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+          )}
+        </section>
 
         <section className="panneau">
           <h2>Charges de la semaine</h2>

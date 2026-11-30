@@ -33,8 +33,6 @@ export type Resume = {
   prix_usine: number
   charges_saisies: number
   salaires: number
-  /** Présent seulement dans les archives d'avant la suppression de l'impôt. */
-  impot?: number
   reste: number
   primes: number
   /** Reste après primes, avant prélèvement de la holding. Absent des anciennes archives. */

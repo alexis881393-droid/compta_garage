@@ -23,13 +23,6 @@ export function CascadeCompta({ resume: r }: { resume: Resume }) {
         <dd>{dollars(r.charges_saisies)}</dd>
         <dt>− Salaires</dt>
         <dd>{dollars(r.salaires)}</dd>
-        {/* Semaines archivées avant la suppression de l'impôt : on le montre pour que le total tombe juste. */}
-        {(r.impot ?? 0) > 0 && (
-          <>
-            <dt>− Impôt</dt>
-            <dd>{dollars(r.impot ?? 0)}</dd>
-          </>
-        )}
         <dt className="fort">Bénéfice net</dt>
         <dd className="fort">{dollars(r.reste)}</dd>
         <dt>− Primes</dt>

@@ -275,6 +275,20 @@ alter table public.partenaires
   add constraint partenaires_remise_pct_check check (remise_pct >= 0 and remise_pct <= 100);
 delete from public.reglages where cle = 'remise_partenaire_pct';
 
+-- Matricule demandé sur le ticket pour ce partenaire (ex. NSPD) : il permet au
+-- partenaire de voir qui, chez lui, fait le plus de réparations. Activé une seule
+-- fois pour NSPD à la création de la colonne ; ensuite réglable par partenaire.
+do $$
+begin
+  if not exists (
+    select 1 from information_schema.columns
+    where table_schema = 'public' and table_name = 'partenaires' and column_name = 'matricule_requis'
+  ) then
+    alter table public.partenaires add column matricule_requis boolean not null default false;
+    update public.partenaires set matricule_requis = true where upper(trim(nom)) = 'NSPD';
+  end if;
+end $$;
+
 -- Journal des ventes, une ligne par ligne de ticket. "benefice" est ce que le
 -- garage gagne réellement, remise déduite : le prix complet pour une réparation,
 -- uniquement la commission pour un custom (le prix d'usine n'est pas un gain).
@@ -298,6 +312,9 @@ alter table public.ventes
   add column if not exists remise_pct    numeric not null default 0,
   -- Ligne partenaire : date à laquelle elle a été facturée au partenaire.
   add column if not exists facture_le    timestamptz;
+
+-- Matricule du client chez le partenaire (voir partenaires.matricule_requis).
+alter table public.ventes add column if not exists matricule text;
 
 update public.ventes set semaine_id = public.semaine_ouverte() where semaine_id is null;
 
@@ -469,7 +486,10 @@ drop function if exists public.enregistrer_custom(bigint);
 --    {"type": "custom", "prix_usine": 10000}]
 -- Avec un partenaire, la remise s'applique au bénéfice du garage et le ticket
 -- part sur la facture du partenaire. Renvoie le numéro de ticket.
-create or replace function public.enregistrer_ticket(p_lignes jsonb, p_partenaire bigint default null)
+drop function if exists public.enregistrer_ticket(jsonb, bigint);
+create or replace function public.enregistrer_ticket(
+  p_lignes jsonb, p_partenaire bigint default null, p_matricule text default null
+)
 returns bigint
 language plpgsql
 security definer
@@ -481,6 +501,8 @@ declare
   q int;
   pu bigint;
   remise numeric := 0;
+  exigee boolean := false;
+  m text := '';
   commission numeric;
   tid bigint;
   sid bigint;
@@ -499,7 +521,18 @@ begin
     if not found then
       raise exception 'Partenaire inconnu ou désactivé';
     end if;
-    select remise_pct into remise from public.partenaires where id = p_partenaire;
+    select remise_pct, matricule_requis into remise, exigee
+    from public.partenaires where id = p_partenaire;
+    -- Le matricule n'est gardé que pour les partenaires qui le demandent.
+    if exigee then
+      m := upper(trim(coalesce(p_matricule, '')));
+      if m = '' then
+        raise exception 'Matricule obligatoire pour ce partenaire';
+      end if;
+      if length(m) > 30 then
+        raise exception 'Matricule trop long';
+      end if;
+    end if;
   end if;
   select valeur into commission from public.reglages where cle = 'commission_custom_pct';
   commission := coalesce(commission, 100);
@@ -518,20 +551,20 @@ begin
         raise exception 'Réparation inconnue : %', l ->> 'cle';
       end if;
       insert into public.ventes
-        (employe_id, semaine_id, ticket_id, partenaire_id, type, libelle, quantite, benefice, remise_pct)
+        (employe_id, semaine_id, ticket_id, partenaire_id, type, libelle, quantite, benefice, remise_pct, matricule)
       values
         (auth.uid(), sid, tid, p_partenaire, t.type, t.libelle, q,
-         round(t.prix * q * (100 - remise) / 100), remise);
+         round(t.prix * q * (100 - remise) / 100), remise, nullif(m, ''));
     elsif l ->> 'type' = 'custom' then
       pu := (l ->> 'prix_usine')::bigint;
       if pu is null or pu <= 0 then
         raise exception 'Prix d''usine invalide';
       end if;
       insert into public.ventes
-        (employe_id, semaine_id, ticket_id, partenaire_id, type, libelle, prix_usine, benefice, remise_pct)
+        (employe_id, semaine_id, ticket_id, partenaire_id, type, libelle, prix_usine, benefice, remise_pct, matricule)
       values
         (auth.uid(), sid, tid, p_partenaire, 'custom', 'Custom', pu,
-         round(pu * commission / 100 * (100 - remise) / 100), remise);
+         round(pu * commission / 100 * (100 - remise) / 100), remise, nullif(m, ''));
     else
       raise exception 'Ligne de ticket invalide';
     end if;
@@ -982,6 +1015,181 @@ begin
 end;
 $$;
 
+-- ===========================================================================
+-- Espace partenaire : un code d'accès par partenaire (réutilisable par plusieurs
+-- personnes), saisi une fois sur la tablette. Le code ne donne accès qu'à la
+-- lecture des factures de CE partenaire, via portail_partenaire ci-dessous.
+-- ===========================================================================
+
+create table if not exists public.partenaire_codes (
+  partenaire_id bigint primary key references public.partenaires (id) on delete cascade,
+  code          text not null unique
+);
+
+alter table public.partenaire_codes enable row level security;
+drop policy if exists "partenaire_codes_lecture" on public.partenaire_codes;
+create policy "partenaire_codes_lecture" on public.partenaire_codes
+  for select to authenticated using (public.a_permission('partenaires.gerer'));
+
+-- Code à 6 caractères sans les caractères qui se confondent (0/O, 1/I/L).
+create or replace function public.nouveau_code_partenaire()
+returns text
+language plpgsql
+volatile
+security definer
+set search_path = ''
+as $$
+declare
+  alphabet constant text := 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+  octets bytea;
+  c text;
+begin
+  loop
+    octets := uuid_send(gen_random_uuid());
+    c := '';
+    for i in 0..5 loop
+      c := c || substr(alphabet, 1 + get_byte(octets, i) % length(alphabet), 1);
+    end loop;
+    exit when not exists (select 1 from public.partenaire_codes where code = c);
+  end loop;
+  return c;
+end;
+$$;
+
+create or replace function public.creer_code_partenaire()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  insert into public.partenaire_codes (partenaire_id, code)
+  values (new.id, public.nouveau_code_partenaire());
+  return new;
+end;
+$$;
+
+drop trigger if exists partenaires_code on public.partenaires;
+create trigger partenaires_code
+  after insert on public.partenaires
+  for each row execute function public.creer_code_partenaire();
+
+-- Les partenaires existants reçoivent leur code.
+do $$
+declare
+  p record;
+begin
+  for p in select id from public.partenaires
+           where not exists (select 1 from public.partenaire_codes c where c.partenaire_id = partenaires.id) loop
+    insert into public.partenaire_codes (partenaire_id, code)
+    values (p.id, public.nouveau_code_partenaire());
+  end loop;
+end $$;
+
+-- Remplace le code d'un partenaire (l'ancien cesse aussitôt de fonctionner).
+create or replace function public.regenerer_code_partenaire(p_id bigint)
+returns text
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  c text;
+begin
+  if not public.a_permission('partenaires.gerer') then
+    raise exception 'Accès refusé';
+  end if;
+  if not exists (select 1 from public.partenaires where id = p_id) then
+    raise exception 'Partenaire introuvable';
+  end if;
+  c := public.nouveau_code_partenaire();
+  insert into public.partenaire_codes (partenaire_id, code) values (p_id, c)
+  on conflict (partenaire_id) do update set code = excluded.code;
+  return c;
+end;
+$$;
+
+-- Tout ce que voit un partenaire connecté avec son code : ses factures (les
+-- customs, payés directement par le client, n'en font pas partie), l'évolution
+-- semaine par semaine, le détail des lignes et, s'il utilise des matricules, le
+-- classement de ses réparations. Aucune donnée sur les employés du garage.
+create or replace function public.portail_partenaire(p_code text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  p public.partenaires;
+  sid bigint := public.semaine_ouverte();
+  v_attente numeric;
+  v_facture numeric;
+  v_semaines jsonb;
+  v_lignes jsonb;
+  v_classement jsonb;
+begin
+  select pa.* into p
+  from public.partenaire_codes c join public.partenaires pa on pa.id = c.partenaire_id
+  where c.code = upper(trim(coalesce(p_code, '')));
+  if not found then
+    perform pg_sleep(0.5);  -- ralentit les essais au hasard
+    raise exception 'Code invalide';
+  end if;
+
+  select coalesce(sum(benefice) filter (where facture_le is null), 0),
+         coalesce(sum(benefice) filter (where facture_le is not null), 0)
+    into v_attente, v_facture
+  from public.ventes where partenaire_id = p.id and type <> 'custom';
+
+  select coalesce(jsonb_agg(jsonb_build_object(
+           'id', x.id, 'debut', x.debut, 'fin', x.fin, 'lignes', x.lignes, 'total', x.total)
+           order by x.id), '[]'::jsonb)
+    into v_semaines
+  from (
+    select s.id, s.debut, s.fin, count(v.id) as lignes, coalesce(sum(v.benefice), 0) as total
+    from public.semaines s
+    left join public.ventes v
+      on v.semaine_id = s.id and v.partenaire_id = p.id and v.type <> 'custom'
+    where s.id in (select id from public.semaines order by id desc limit 8)
+    group by s.id
+  ) x;
+
+  select coalesce(jsonb_agg(jsonb_build_object(
+           'id', x.id, 'date', x.created_at, 'ticket', x.ticket_id, 'libelle', x.libelle,
+           'quantite', x.quantite, 'montant', x.benefice, 'matricule', x.matricule,
+           'semaine_id', x.semaine_id, 'facture', x.facture_le is not null)
+           order by x.created_at desc, x.id desc), '[]'::jsonb)
+    into v_lignes
+  from (
+    select * from public.ventes
+    where partenaire_id = p.id and type <> 'custom'
+    order by created_at desc, id desc
+    limit 300
+  ) x;
+
+  select coalesce(jsonb_agg(jsonb_build_object(
+           'matricule', x.matricule, 'semaine', x.semaine, 'total', x.total)
+           order by x.total desc, x.matricule), '[]'::jsonb)
+    into v_classement
+  from (
+    select matricule,
+           coalesce(sum(quantite) filter (where semaine_id = sid), 0) as semaine,
+           sum(quantite) as total
+    from public.ventes
+    where partenaire_id = p.id and type = 'reparation' and matricule is not null
+    group by matricule
+    order by sum(quantite) desc, matricule
+    limit 50
+  ) x;
+
+  return jsonb_build_object(
+    'nom', p.nom, 'remise_pct', p.remise_pct, 'matricule_requis', p.matricule_requis,
+    'semaine_id', sid, 'en_attente', v_attente, 'facture', v_facture,
+    'semaines', v_semaines, 'lignes', v_lignes, 'classement', v_classement
+  );
+end;
+$$;
+
 -- Change les accès d'un grade (Réglages > Accès par grade). Réservé à qui a
 -- 'admin.utilisateurs', donc au Patron. Le grade du Patron ('*') est intouchable
 -- pour que personne ne puisse se retirer l'accès par erreur ; 'admin.utilisateurs'
@@ -1062,7 +1270,7 @@ $$;
 
 -- Les fonctions ne sont appelables que par un utilisateur connecté ;
 -- calcul_semaine reste interne.
-revoke execute on function public.enregistrer_ticket(jsonb, bigint) from public, anon;
+revoke execute on function public.enregistrer_ticket(jsonb, bigint, text) from public, anon;
 revoke execute on function public.mon_salaire() from public, anon;
 revoke execute on function public.calcul_semaine(bigint) from public, anon, authenticated;
 revoke execute on function public.resume_semaine() from public, anon;
@@ -1083,7 +1291,13 @@ grant execute on function public.verifier_grade_attribuable(bigint) to authentic
 grant execute on function public.creer_invitation(text, text, text, int, bigint, text) to authenticated;
 grant execute on function public.maj_fiche(bigint, text, text, text, int, bigint, text) to authenticated;
 grant execute on function public.annuler_invitation(bigint) to authenticated;
-grant execute on function public.enregistrer_ticket(jsonb, bigint) to authenticated;
+revoke execute on function public.nouveau_code_partenaire() from public, anon, authenticated;
+revoke execute on function public.regenerer_code_partenaire(bigint) from public, anon;
+grant execute on function public.regenerer_code_partenaire(bigint) to authenticated;
+-- Seule fonction ouverte sans connexion : la tablette du partenaire n'a pas de compte.
+revoke execute on function public.portail_partenaire(text) from public;
+grant execute on function public.portail_partenaire(text) to anon, authenticated;
+grant execute on function public.enregistrer_ticket(jsonb, bigint, text) to authenticated;
 grant execute on function public.mon_salaire() to authenticated;
 grant execute on function public.resume_semaine() to authenticated;
 grant execute on function public.cloturer_semaine() to authenticated;

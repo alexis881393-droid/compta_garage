@@ -1,7 +1,14 @@
 export type Message = { ok: boolean; texte: string }
 
 /** remise_pct : réduction accordée à ce partenaire sur ses tickets, en %. */
-export type Partenaire = { id: number; nom: string; actif: boolean; remise_pct: number }
+export type Partenaire = {
+  id: number
+  nom: string
+  actif: boolean
+  remise_pct: number
+  /** Le ticket doit porter le matricule du client chez ce partenaire. */
+  matricule_requis: boolean
+}
 
 export type EmployeResume = {
   id: string

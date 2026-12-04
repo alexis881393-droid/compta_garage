@@ -1283,3 +1283,74 @@ dialog.confirmation form {
   display: grid;
   gap: 16px;
 }
+
+/* Accès tablette des partenaires (onglet Partenaires) */
+.ticket.acces-partenaires li {
+  grid-template-columns: minmax(0, 1fr) auto auto auto;
+}
+
+.ticket.acces-partenaires .code {
+  font-size: 1.25rem;
+}
+
+label.case {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+label.case input {
+  width: auto;
+}
+
+@media (max-width: 640px) {
+  .ticket.acces-partenaires li {
+    grid-template-columns: 1fr auto;
+  }
+
+  .ticket.acces-partenaires li > :first-child {
+    grid-column: 1 / -1;
+  }
+}
+
+/* Espace partenaire : évolution de la facture semaine par semaine */
+.evolution {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.evolution li {
+  display: grid;
+  grid-template-columns: 150px minmax(0, 1fr) auto;
+  gap: 14px;
+  align-items: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.evolution strong {
+  min-width: 90px;
+  text-align: right;
+  font-family: var(--titre);
+  font-weight: 600;
+}
+
+@media (max-width: 640px) {
+  .evolution li {
+    grid-template-columns: 1fr auto;
+  }
+
+  .evolution .jauge {
+    grid-column: 1 / -1;
+    order: 3;
+  }
+}
+
+.evolution li > span small {
+  display: block;
+}

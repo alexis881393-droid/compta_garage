@@ -27,6 +27,8 @@ export default function Caisse() {
 
   const [lignes, setLignes] = useState<Ligne[]>([])
   const [partenaireId, setPartenaireId] = useState('')
+  // Matricule du client chez le partenaire, demandé par certains partenaires (ex. NSPD).
+  const [matricule, setMatricule] = useState('')
   const [saisieUsine, setSaisieUsine] = useState('')
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState<Message | null>(null)
@@ -41,7 +43,7 @@ export default function Caisse() {
       supabase.from('reglages').select('cle, valeur'),
       supabase
         .from('partenaires')
-        .select('id, nom, actif, remise_pct')
+        .select('id, nom, actif, remise_pct, matricule_requis')
         .eq('actif', true)
         .order('nom'),
     ]).then(([t, r, p]) => {
@@ -58,6 +60,7 @@ export default function Caisse() {
   if (erreur) return <p className="notice erreur">Chargement impossible : {erreur}</p>
 
   const partenaire = partenaires.find((p) => String(p.id) === partenaireId) ?? null
+  const matriculeManquant = Boolean(partenaire?.matricule_requis) && matricule.trim() === ''
   // Remise propre au partenaire choisi (réglée dans l'onglet Partenaires).
   const remise = partenaire ? Math.min(Number(partenaire.remise_pct), 100) : 0
 
@@ -104,7 +107,7 @@ export default function Caisse() {
     )
 
   const valider = async () => {
-    if (!supabase || lignes.length === 0) return
+    if (!supabase || lignes.length === 0 || matriculeManquant) return
     setBusy(true)
     const { data, error } = await supabase.rpc('enregistrer_ticket', {
       p_lignes: lignes.map((l) =>
@@ -113,6 +116,7 @@ export default function Caisse() {
           : { type: 'custom', prix_usine: l.prixUsine },
       ),
       p_partenaire: partenaire?.id ?? null,
+      p_matricule: partenaire?.matricule_requis ? matricule.trim() : null,
     })
     setBusy(false)
     if (error) {
@@ -129,6 +133,7 @@ export default function Caisse() {
     })
     setLignes([])
     setPartenaireId('')
+    setMatricule('')
     setVersion((v) => v + 1)
   }
 
@@ -196,6 +201,19 @@ export default function Caisse() {
             </select>
           </label>
 
+          {partenaire?.matricule_requis && (
+            <label>
+              Matricule
+              <input
+                autoComplete="off"
+                maxLength={30}
+                value={matricule}
+                onChange={(e) => setMatricule(e.target.value)}
+                placeholder={`Matricule chez ${partenaire.nom}`}
+              />
+            </label>
+          )}
+
           {surFacture > 0 && partenaire && (
             <dl className="resume">
               <dt>
@@ -225,7 +243,7 @@ export default function Caisse() {
               type="button"
               className="valider"
               onClick={valider}
-              disabled={busy || lignes.length === 0}
+              disabled={busy || lignes.length === 0 || matriculeManquant}
             >
               Valider le ticket
             </button>

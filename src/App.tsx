@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { supabaseConfigured } from './lib/supabase'
 import { useAuth } from './auth/AuthProvider'
 import Login from './pages/Login'
@@ -11,6 +11,7 @@ import Equipe from './pages/Equipe'
 import Employes from './pages/Employes'
 import Charges from './pages/Charges'
 import Icone from './components/Icone'
+import Portail from './pages/Portail'
 
 type Onglet =
   | 'caisse'
@@ -25,6 +26,13 @@ type Onglet =
 export default function App() {
   const { session, profil, loading, peut, signOut } = useAuth()
   const [onglet, setOnglet] = useState<Onglet>('caisse')
+  // L'espace partenaire (tablette) s'ouvre sur l'adresse du site suivie de #partenaire.
+  const [hash, setHash] = useState(window.location.hash)
+  useEffect(() => {
+    const maj = () => setHash(window.location.hash)
+    window.addEventListener('hashchange', maj)
+    return () => window.removeEventListener('hashchange', maj)
+  }, [])
 
   if (!supabaseConfigured) {
     return (
@@ -38,6 +46,7 @@ export default function App() {
     )
   }
 
+  if (hash === '#partenaire') return <Portail />
   if (loading) return <main className="card">Chargement…</main>
   if (!session) return <Login />
 

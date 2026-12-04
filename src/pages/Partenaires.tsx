@@ -13,6 +13,7 @@ type LigneFacture = {
   libelle: string
   quantite: number
   benefice: number
+  matricule: string | null
   employe: { nom: string | null; nom_complet: string | null } | null
   employe_nom: string | null
 }
@@ -21,6 +22,8 @@ export default function Partenaires() {
   const { peut } = useAuth()
   const [partenaires, setPartenaires] = useState<Partenaire[]>([])
   const [lignes, setLignes] = useState<LigneFacture[]>([])
+  // Codes d'accès tablette, lisibles par ceux qui gèrent les partenaires seulement.
+  const [codes, setCodes] = useState<Record<number, string>>({})
   const [nom, setNom] = useState('')
   const [remiseNouveau, setRemiseNouveau] = useState('20')
   // Remises en cours de saisie, par partenaire, pas encore enregistrées.
@@ -30,23 +33,32 @@ export default function Partenaires() {
 
   const charger = useCallback(async () => {
     if (!supabase) return
-    const [p, v] = await Promise.all([
-      supabase.from('partenaires').select('id, nom, actif, remise_pct').order('nom'),
+    const [p, v, c] = await Promise.all([
+      supabase.from('partenaires').select('id, nom, actif, remise_pct, matricule_requis').order('nom'),
       supabase
         .from('ventes')
         .select(
-          'id, created_at, ticket_id, partenaire_id, libelle, quantite, benefice, employe_nom, employe:profils(nom, nom_complet)',
+          'id, created_at, ticket_id, partenaire_id, libelle, quantite, benefice, matricule, employe_nom, employe:profils(nom, nom_complet)',
         )
         .not('partenaire_id', 'is', null)
         // Les customs sont payés directement par le client : jamais sur la facture.
         .neq('type', 'custom')
         .is('facture_le', null)
         .order('created_at'),
+      supabase.from('partenaire_codes').select('partenaire_id, code'),
     ])
-    const err = p.error ?? v.error
+    const err = p.error ?? v.error ?? c.error
     if (err) setMessage({ ok: false, texte: err.message })
     setPartenaires((p.data as Partenaire[] | null) ?? [])
     setLignes((v.data as unknown as LigneFacture[] | null) ?? [])
+    setCodes(
+      Object.fromEntries(
+        ((c.data as { partenaire_id: number; code: string }[] | null) ?? []).map((x) => [
+          x.partenaire_id,
+          x.code,
+        ]),
+      ),
+    )
   }, [])
 
   useEffect(() => {
@@ -109,6 +121,34 @@ export default function Partenaires() {
     charger()
   }
 
+  const basculerMatricule = async (p: Partenaire) => {
+    if (!supabase) return
+    const { error } = await supabase
+      .from('partenaires')
+      .update({ matricule_requis: !p.matricule_requis })
+      .eq('id', p.id)
+    if (error) setMessage({ ok: false, texte: error.message })
+    charger()
+  }
+
+  const nouveauCode = async (p: Partenaire) => {
+    if (!supabase) return
+    const ok = await confirmer({
+      titre: 'Nouveau code d’accès',
+      texte: `L'ancien code de ${p.nom} cessera de fonctionner : les tablettes devront saisir le nouveau.`,
+      valider: 'Changer le code',
+      danger: true,
+    })
+    if (!ok) return
+    const { error } = await supabase.rpc('regenerer_code_partenaire', { p_id: p.id })
+    setMessage(
+      error
+        ? { ok: false, texte: error.message }
+        : { ok: true, texte: `Nouveau code créé pour ${p.nom}.` },
+    )
+    charger()
+  }
+
   const marquerFacture = async (p: Partenaire, total: number) => {
     if (!supabase) return
     const ok = await confirmer({
@@ -155,6 +195,7 @@ export default function Partenaires() {
                       <th>Date</th>
                       <th>Ticket</th>
                       <th>Employé</th>
+                      {p.matricule_requis && <th>Matricule</th>}
                       <th>Prestation</th>
                       <th className="num">Montant (remisé)</th>
                     </tr>
@@ -165,6 +206,7 @@ export default function Partenaires() {
                         <td>{dateHeure(l.created_at)}</td>
                         <td>{l.ticket_id ?? '—'}</td>
                         <td>{nomAffiche(l.employe, l.employe_nom)}</td>
+                        {p.matricule_requis && <td>{l.matricule ?? '—'}</td>}
                         <td>
                           {l.libelle}
                           {l.quantite > 1 && ` × ${l.quantite}`}
@@ -186,6 +228,35 @@ export default function Partenaires() {
           ))
         )}
       </section>
+
+      {peut('partenaires.gerer') && partenaires.length > 0 && (
+        <section className="panneau">
+          <h2>Accès des partenaires</h2>
+          <p className="aide">
+            Chaque partenaire ouvre l'adresse du site suivie de <strong>#partenaire</strong> sur sa
+            tablette et saisit son code une seule fois. Le même code sert à toutes ses personnes.
+          </p>
+          <ul className="ticket acces-partenaires">
+            {partenaires.map((p) => (
+              <li key={p.id}>
+                <span>{p.nom}</span>
+                <strong className="code">{codes[p.id] ?? '—'}</strong>
+                <label className="case">
+                  <input
+                    type="checkbox"
+                    checked={p.matricule_requis}
+                    onChange={() => basculerMatricule(p)}
+                  />
+                  Matricule demandé
+                </label>
+                <button type="button" className="secondaire petit" onClick={() => nouveauCode(p)}>
+                  Nouveau code
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       <section className="panneau">
         <h2>Partenaires</h2>

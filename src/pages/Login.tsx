@@ -120,6 +120,15 @@ export default function Login() {
       >
         {mode === 'connexion' ? "Première connexion ? J'ai un code" : "J'ai déjà un compte"}
       </button>
+      <button
+        type="button"
+        className="link"
+        onClick={() => {
+          window.location.hash = 'partenaire'
+        }}
+      >
+        Espace partenaire
+      </button>
     </main>
   )
 }
